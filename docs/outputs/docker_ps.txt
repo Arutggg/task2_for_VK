@@ -1,0 +1,67 @@
+$ docker compose ps
+NAME                    IMAGE                                  STATUS                    PORTS
+p2v5-connect-1          quay.io/debezium/connect:2.7.3.Final   Up 13 minutes             0.0.0.0:8083->8083/tcp, [::]:8083->8083/tcp
+p2v5-iceberg-rest-1     tabulario/iceberg-rest:1.6.0           Up 13 minutes             0.0.0.0:8181->8181/tcp, [::]:8181->8181/tcp
+p2v5-kafka-1            apache/kafka:3.8.0                     Up 13 minutes (healthy)   0.0.0.0:29092->29092/tcp, [::]:29092->29092/tcp
+p2v5-minio-1            bitnamilegacy/minio:2024.10.13         Up 13 minutes (healthy)   0.0.0.0:9000->9000/tcp, [::]:9000->9000/tcp, 0.0.0.0:19001->9001/tcp, [::]:19001->9001/tcp
+p2v5-pg-source-1        postgres:16                            Up 13 minutes (healthy)   0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp
+p2v5-producer-1         python:3.11-slim                       Up 11 minutes             
+p2v5-qdrant-1           qdrant/qdrant:v1.12.4                  Up 13 minutes             0.0.0.0:6333->6333/tcp, [::]:6333->6333/tcp
+p2v5-redis-1            redis:7-alpine                         Up 13 minutes             0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+p2v5-spark-cdc-scd2-1   apache/spark:3.5.3                     Up 7 minutes              
+p2v5-spark-events-1     apache/spark:3.5.3                     Up 7 minutes              
+p2v5-trino-1            trinodb/trino:476                      Up 12 minutes (healthy)   0.0.0.0:8080->8080/tcp, [::]:8080->8080/tcp
+
+$ docker compose ps -a --status exited (разовые)
+NAME                STATUS
+p2v5-spark-deps-1   Exited (0) 7 minutes ago
+
+$ curl localhost:8083/connectors/pg-customers-cdc/status
+{"name":"pg-customers-cdc","connector":{"state":"RUNNING","worker_id":"172.25.0.7:8083"},"tasks":[{"id":0,"state":"RUNNING","worker_id":"172.25.0.7:8083"}],"type":"source"}
+
+$ kafka-topics --list
+__consumer_offsets
+_connect_configs
+_connect_offsets
+_connect_status
+clicks
+src.public.customers
+
+$ redis-cli HGETALL features:user:3
+user_id
+3
+day
+2026-11-29
+feature_ts
+2026-11-30 00:00:00
+events_cnt
+441
+purchases_cnt
+42
+revenue_sum
+96291.66999999998
+cart_rate
+0.18820861678004536
+city
+Тюмень
+segment
+premium
+status
+active
+
+$ curl localhost:6333/collections/docs
+{'status': 'green', 'points': 9, 'vectors': ['dense'], 'sparse': ['bm25']}
+
+$ docker stats --no-stream
+NAME                    MEM USAGE / LIMIT     CPU %
+p2v5-spark-cdc-scd2-1   926.3MiB / 7.654GiB   0.38%
+p2v5-spark-events-1     915.2MiB / 7.654GiB   1.02%
+p2v5-producer-1         20.52MiB / 7.654GiB   1.71%
+p2v5-minio-1            127.7MiB / 7.654GiB   0.37%
+p2v5-connect-1          431.6MiB / 7.654GiB   11.78%
+p2v5-trino-1            779.4MiB / 7.654GiB   3.28%
+p2v5-iceberg-rest-1     183.6MiB / 7.654GiB   0.21%
+p2v5-pg-source-1        77.67MiB / 7.654GiB   0.00%
+p2v5-redis-1            11.65MiB / 7.654GiB   0.77%
+p2v5-qdrant-1           191.7MiB / 7.654GiB   0.28%
+p2v5-kafka-1            400.5MiB / 7.654GiB   5.82%

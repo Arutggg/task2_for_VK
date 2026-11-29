@@ -1,0 +1,16 @@
+ Container p2v5-minio-1  Running
+ Container p2v5-redis-1  Running
+ Container p2v5-iceberg-rest-1  Running
+ Container p2v5-trino-1  Running
+ Container p2v5-minio-1  Waiting
+ Container p2v5-minio-1  Healthy
+
+materialized 4 users to Redis
+example online lookup: {"user_id": "1", "day": "2026-11-29", "feature_ts": "2026-11-30 00:00:00", "events_cnt": "441", "purchases_cnt": "32", "revenue_sum": "77136.62000000001", "cart_rate": "0.2018140589569161", "city": "Новосибирск", "segment": "mass", "status": "active"}
+ user_id |    day     |         feature_ts         | events_cnt | purchases_cnt | revenue_sum | cart_rate |    city     | segment | status 
+---------+------------+----------------------------+------------+---------------+-------------+-----------+-------------+---------+--------
+       1 | 2026-11-29 | 2026-11-30 00:00:00.000000 |        441 |            32 |    77136.62 |     0.202 | Новосибирск | mass    | active 
+       2 | 2026-11-29 | 2026-11-30 00:00:00.000000 |        427 |            43 |   111736.56 |     0.178 | Казань      | premium | closed 
+       3 | 2026-11-29 | 2026-11-30 00:00:00.000000 |        441 |            42 |    96291.67 |     0.188 | Тюмень      | premium | active 
+       4 | 2026-11-29 | 2026-11-30 00:00:00.000000 |        452 |            45 |   102877.96 |     0.208 | NULL        | NULL    | NULL   
+(4 rows)

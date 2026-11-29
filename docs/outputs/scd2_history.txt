@@ -1,0 +1,15 @@
+Nov 29, 2026 1:58:39 PM org.jline.utils.Log logr
+WARNING: Unable to create a system terminal, creating a dumb terminal (enable debug logging for more information)
+ customer_id |    full_name    |      city       | status  | segment | valid_from | valid_to | is_current | cdc_op 
+-------------+-----------------+-----------------+---------+---------+------------+----------+------------+--------
+           1 | Иванов Иван     | Москва          | active  | mass    | 13:52:11   | 13:57:50 | false      | r      
+           1 | Иванов Иван     | Новосибирск     | active  | mass    | 13:57:50   | NULL     | true       | u      
+           2 | Петрова Анна    | Казань          | active  | premium | 13:52:11   | 13:57:50 | false      | r      
+           2 | Петрова Анна    | Казань          | blocked | premium | 13:57:50   | 13:58:15 | false      | u      
+           2 | Петрова Анна    | Казань          | closed  | premium | 13:58:15   | NULL     | true       | u      
+           3 | Сидоров Пётр    | Екатеринбург    | active  | mass    | 13:52:11   | 13:57:50 | false      | r      
+           3 | Сидоров Пётр    | Екатеринбург    | active  | premium | 13:57:50   | 13:57:50 | false      | u      
+           3 | Сидоров Пётр    | Тюмень          | active  | premium | 13:57:50   | NULL     | true       | u      
+           4 | Кузнецова Мария | Санкт-Петербург | active  | mass    | 13:52:11   | 13:58:15 | false      | r      
+           5 | Смирнов Олег    | Самара          | active  | mass    | 13:57:50   | NULL     | true       | c      
+(10 rows)

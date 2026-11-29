@@ -1,0 +1,180 @@
+# Практическая №2, вариант 5 - единая платформа данных (облегчённый стек под ноутбук)
+# CDC (Postgres → Debezium → Kafka) · Streaming (Kafka → Spark) · Lakehouse (MinIO + Iceberg REST + Trino)
+# RAG (Qdrant) · Feature Store (offline = Iceberg, online = Redis)
+
+name: p2v5
+
+x-aws: &aws
+  AWS_ACCESS_KEY_ID: admin
+  AWS_SECRET_ACCESS_KEY: password
+  AWS_REGION: us-east-1
+
+services:
+  # ---------- источник: операционная БД ----------
+  pg-source:
+    image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=4", "-c", "max_wal_senders=4"]
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: shop
+    ports: ["5432:5432"]
+    volumes:
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d shop"]
+      interval: 5s
+      retries: 20
+
+  # ---------- шина событий ----------
+  kafka:
+    image: apache/kafka:3.8.0
+    ports: ["29092:29092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms256m"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      retries: 20
+
+  # ---------- CDC ----------
+  connect:
+    image: quay.io/debezium/connect:2.7.3.Final
+    depends_on:
+      kafka: {condition: service_healthy}
+      pg-source: {condition: service_healthy}
+    ports: ["8083:8083"]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: connect-cluster
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      HEAP_OPTS: "-Xmx512m -Xms256m"
+
+  # ---------- Lakehouse ----------
+  # официальные образы minio/minio убраны с Docker Hub (pull access denied) → архивный образ Bitnami с той же MinIO
+  minio:
+    image: bitnamilegacy/minio:2024.10.13
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password
+      MINIO_DEFAULT_BUCKETS: warehouse
+    ports: ["9000:9000", "19001:9001"]   # 9001 на хосте был занят
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      retries: 20
+
+  iceberg-rest:
+    image: tabulario/iceberg-rest:1.6.0
+    depends_on:
+      minio: {condition: service_healthy}
+    ports: ["8181:8181"]
+    environment:
+      <<: *aws
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+
+  trino:
+    image: trinodb/trino:476
+    depends_on: [iceberg-rest]
+    ports: ["8080:8080"]
+    volumes:
+      - ./infra/trino/catalog:/etc/trino/catalog:ro
+      - ./infra/trino/jvm.config:/etc/trino/jvm.config:ro
+
+  # ---------- потоковая обработка (Spark Structured Streaming, микробатч) ----------
+  # один раз скачивает Maven-пакеты (Iceberg, Kafka) в общий кэш, чтобы два джоба не ломали его параллельно
+  spark-deps:
+    image: apache/spark:3.5.3
+    user: root
+    volumes:
+      - ./spark/jobs:/jobs:ro
+      - ivy:/tmp/.ivy
+    command: ["/jobs/submit.sh", "/jobs/noop.py"]
+
+  spark-cdc-scd2:
+    image: apache/spark:3.5.3
+    user: root
+    depends_on:
+      kafka: {condition: service_healthy}
+      iceberg-rest: {condition: service_started}
+      spark-deps: {condition: service_completed_successfully}
+    environment: *aws
+    volumes:
+      - ./spark/jobs:/jobs:ro
+      - ivy:/tmp/.ivy
+      - checkpoints:/checkpoints
+    command: ["/jobs/submit.sh", "/jobs/cdc_scd2.py"]
+
+  spark-events:
+    image: apache/spark:3.5.3
+    user: root
+    depends_on:
+      kafka: {condition: service_healthy}
+      iceberg-rest: {condition: service_started}
+      spark-deps: {condition: service_completed_successfully}
+    environment: *aws
+    volumes:
+      - ./spark/jobs:/jobs:ro
+      - ivy:/tmp/.ivy
+      - checkpoints:/checkpoints
+    command: ["/jobs/submit.sh", "/jobs/events_stream.py"]
+
+  # генератор кликов/телеметрии с дублями и опозданиями
+  producer:
+    image: python:3.11-slim
+    depends_on:
+      kafka: {condition: service_healthy}
+    volumes: ["./apps/producer:/app:ro"]
+    command: ["sh", "-c", "pip install -q kafka-python-ng==2.2.3 && python /app/producer.py"]
+
+  # ---------- RAG ----------
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    ports: ["6333:6333"]
+
+  # ---------- Feature Store: online ----------
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  # ---------- разовые задачи (docker compose run ...) ----------
+  rag-ingest:
+    image: python:3.11-slim
+    profiles: ["jobs"]
+    depends_on: [qdrant]
+    volumes: ["./apps/rag:/app", "hf-cache:/root/.cache"]
+    working_dir: /app
+    command: ["sh", "-c", "pip install -q -r requirements.txt && python ingest.py && python search.py"]
+
+  features:
+    image: python:3.11-slim
+    profiles: ["jobs"]
+    depends_on: [trino, redis]
+    volumes: ["./apps/features:/app:ro"]
+    working_dir: /app
+    command: ["sh", "-c", "pip install -q trino==0.330.0 redis==5.2.0 && python materialize.py"]
+
+volumes:
+  ivy:
+  checkpoints:
+  hf-cache:
